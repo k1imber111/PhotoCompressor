@@ -13,7 +13,8 @@ def validate_path(path: str) -> Path:
     Проверяет существование и доступность пути.
 
     Args:
-        path: Путь к директории.
+        path: Путь к директории как его ввёл пользователь (допустимы кавычки).
+            Пустая строка — текущая папка, путь к файлу — папка этого файла.
 
     Returns:
         Объект Path с абсолютным путём.
@@ -21,8 +22,16 @@ def validate_path(path: str) -> Path:
     Raises:
         PathValidationError: Если путь не существует или недоступен.
     """
-    resolved = Path(path).resolve()
-    if not resolved.exists():
+    # Убираем кавычки и невидимые символы, которые Windows добавляет при копировании пути
+    cleaned = path.strip(" \t\r\n\"'‪‬‎‏﻿")
+    try:
+        resolved = Path(cleaned).resolve() if cleaned else Path.cwd()
+        exists = resolved.exists()
+        if exists and resolved.is_file():
+            resolved = resolved.parent
+    except (OSError, ValueError) as e:
+        raise PathValidationError(f"Некорректный путь: {cleaned}") from e
+    if not exists:
         raise PathValidationError(f"Путь не существует: {resolved}")
     if not resolved.is_dir():
         raise PathValidationError(f"Путь не является директорией: {resolved}")
@@ -44,7 +53,9 @@ def get_image_files(path: Path, recursive: bool = True) -> List[Path]:
     """
     result: List[Path] = []
     if recursive:
-        for root, _, files in os.walk(path):
+        for root, dirs, files in os.walk(path):
+            # Не заходим в папку с результатами прошлых запусков
+            dirs[:] = [d for d in dirs if d != OUTPUT_FOLDER_NAME]
             for name in files:
                 ext = Path(name).suffix.lower()
                 if ext in SUPPORTED_INPUT_FORMATS:
@@ -103,7 +114,7 @@ def get_output_path(
     try:
         rel = original_path.relative_to(base_path)
     except ValueError:
-        rel = original_path.name
+        rel = Path(original_path.name)
     # Сохраняем структуру подпапок
     rel_parent = rel.parent
     new_name = original_path.stem + output_ext

@@ -11,8 +11,6 @@ OUTPUT_FOLDER_NAME = "Сжато"
 
 # Значения по умолчанию
 DEFAULT_QUALITY = 85
-DEFAULT_MAX_WIDTH = 0
-DEFAULT_MAX_HEIGHT = 0
 DEFAULT_OUTPUT_FORMAT = "jpeg"
 
 # Допустимые форматы вывода

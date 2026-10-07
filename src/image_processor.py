@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Optional
 
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import OUTPUT_FORMATS
 from .exceptions import CompressionError, UnsupportedFormatError
@@ -55,18 +55,32 @@ class ImageCompressor:
         if output_format == "jpg":
             output_format = "jpeg"
 
+        if image_path.suffix.lower() in (".heic", ".heif") and not HEIF_AVAILABLE:
+            raise CompressionError(
+                f"{image_path.name}: для HEIC нужен пакет pillow-heif (pip install pillow-heif)"
+            )
+
         try:
             with Image.open(image_path) as img:
-                # Конвертируем в RGB для JPEG (убираем альфа-канал)
-                if output_format == "jpeg" and img.mode in ("RGBA", "P", "LA"):
-                    # Создаём белый фон для прозрачных областей
-                    background = Image.new("RGB", img.size, (255, 255, 255))
-                    if img.mode == "P":
+                # Применяем EXIF-ориентацию, иначе вертикальные фото сохранятся повёрнутыми
+                img = ImageOps.exif_transpose(img)
+
+                # Цветовой профиль (Display P3 у iPhone): без него цвета после сжатия тускнеют
+                icc_profile = img.info.get("icc_profile") if img.mode in ("RGB", "RGBA") else None
+
+                # 16-битный серый: convert() обрезает значения выше 255 до белого
+                if img.mode.startswith("I"):
+                    img = img.point(lambda x: x * (1 / 256)).convert("L")
+
+                # JPEG не хранит прозрачность: кладём изображение на белый фон
+                if output_format == "jpeg":
+                    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
                         img = img.convert("RGBA")
-                    background.paste(img, mask=img.split()[-1] if img.mode == "RGBA" else None)
-                    img = background
-                elif img.mode not in ("RGB", "L"):
-                    img = img.convert("RGB")
+                        background = Image.new("RGB", img.size, (255, 255, 255))
+                        background.paste(img, mask=img.getchannel("A"))
+                        img = background
+                    elif img.mode not in ("RGB", "L"):
+                        img = img.convert("RGB")
 
                 # Ресайз с сохранением пропорций
                 if max_width > 0 or max_height > 0:
@@ -78,9 +92,15 @@ class ImageCompressor:
                     save_kwargs["quality"] = max(1, min(100, quality))
                 if output_format == "jpeg":
                     save_kwargs["optimize"] = True
+                if icc_profile:
+                    save_kwargs["icc_profile"] = icc_profile
 
                 img.save(output_path, format=output_format.upper(), **save_kwargs)
 
+        except UnidentifiedImageError as e:
+            raise CompressionError(
+                f"{image_path.name}: файл повреждён или не является изображением"
+            ) from e
         except OSError as e:
             raise CompressionError(f"Не удалось обработать {image_path.name}: {e}") from e
         except Exception as e:
